@@ -8,6 +8,7 @@
 # Never blocks Claude: always exits 0.
 
 state="$1"; target="$2"
+umask 077   # state and project files are private to this user
 [ -t 0 ] || cat >/dev/null 2>&1   # drain hook JSON from stdin
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -17,39 +18,48 @@ dir="$here/.state"; mkdir -p "$dir"
 
 # Find this session's terminal (hooks have no tty; walk up to the claude process).
 tty=""
-if [ -n "$target" ]; then tty="/dev/${target#/dev/}"
+if [ -n "$target" ]; then
+  target="${target#/dev/}"
+  [[ "$target" =~ ^ttys[0-9]+$ ]] || exit 0
+  tty="/dev/$target"
 else
   pid=$$
   while [ "${pid:-1}" -gt 1 ]; do
     t=$(ps -o tty= -p "$pid" 2>/dev/null | tr -d ' ')
-    if [ -n "$t" ] && [ "$t" != "??" ]; then tty="/dev/$t"; break; fi
+    if [[ "$t" =~ ^ttys[0-9]+$ ]]; then tty="/dev/$t"; break; fi
     pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
   done
 fi
 [ -z "$tty" ] && exit 0
 tname=$(basename "$tty")
-project=$(basename "$PWD")
+# Folder name goes into the window title and projects.conf: allow only safe printable characters.
+project=$(basename "$PWD" | LC_ALL=C tr -cd 'A-Za-z0-9._ -' | cut -c1-60)
+[ -n "$project" ] || project="project"
+project=${project// /_}
 
 orig="$dir/$tname.bg"; origtext="$dir/$tname.text"; livef="$dir/$tname.colour"
 
-hex_of()  { awk -v n="$1" '$1=="colour" && $2==n {print $3; exit}' "$conf"; }
-to_as()   { local h=$1; printf '{%d, %d, %d}' $((16#${h:0:2}*257)) $((16#${h:2:2}*257)) $((16#${h:4:2}*257)); }
-palette() { awk '$1=="colour" && $2!="RUNNING" {print $2}' "$conf"; }
-saved_for() { awk -v p="$1" '$1=="folder" && $2==p {print $3; exit}' "$projects"; }
+hex_of()  { awk -v n="$1" '$1=="colour" && $2==n && $3 ~ /^[0-9A-Fa-f]{6}$/ {print $3; exit}' "$conf"; }
+to_as()   { local h=$1; [[ "$h" =~ ^[0-9A-Fa-f]{6}$ ]] || h=000000; printf '{%d, %d, %d}' $((16#${h:0:2}*257)) $((16#${h:2:2}*257)) $((16#${h:4:2}*257)); }
+palette() { awk '$1=="colour" && $2!="RUNNING" && $2 ~ /^[A-Z]+$/ {print $2}' "$conf"; }
+saved_for() { awk -v p="$1" '$1=="folder" && $2==p && $3 ~ /^[A-Z]+$/ {print $3; exit}' "$projects"; }
+# AppleScript colour literal, e.g. {6447, 7462, 10000}. Anything else is rejected, so
+# nothing read from a file can ever be run as AppleScript.
+valid_rgb() { [[ "$1" =~ ^\{[0-9]{1,5},\ [0-9]{1,5},\ [0-9]{1,5}\}$ ]]; }
 
 # Colours currently shown by OTHER live Claude windows.
 live_used() {
   for f in "$dir"/*.colour; do
     [ -e "$f" ] || continue
     other=$(basename "$f" .colour); [ "$other" = "$tname" ] && continue
-    if ps -t "$other" -o comm= 2>/dev/null | grep -q claude; then cat "$f"
+    if ps -t "$other" -o comm= 2>/dev/null | grep -q claude; then grep -E '^[A-Z]+$' "$f"
     else rm -f "$f" "$dir/$other.bg" "$dir/$other.text"; fi
   done
 }
 
 pick_colour() {
   # Keep whatever this window already has for the rest of the session.
-  [ -s "$livef" ] && { cat "$livef"; return; }
+  if [ -s "$livef" ]; then c=$(cat "$livef"); [[ "$c" =~ ^[A-Z]+$ ]] && { echo "$c"; return; }; fi
   used=" $(live_used | tr '\n' ' ') "
   c=$(saved_for "$project")
   if [ -z "$c" ]; then
@@ -88,10 +98,11 @@ save_original() {
         return "{" & (item 1 of c) & ", " & (item 2 of c) & ", " & (item 3 of c) & "}"' > "$orig"
   on_tab 'set c to normal text color of t
         return "{" & (item 1 of c) & ", " & (item 2 of c) & ", " & (item 3 of c) & "}"' > "$origtext"
-  [ -s "$orig" ] || rm -f "$orig" "$origtext"
+  valid_rgb "$(cat "$orig" 2>/dev/null)" || rm -f "$orig" "$origtext"
 }
 
 paint() {  # $1 background, $2 text
+  valid_rgb "$1" && valid_rgb "$2" || return 0
   on_tab "set background color of t to $1
         set normal text color of t to $2
         set bold text color of t to $2
@@ -111,7 +122,7 @@ case "$state" in
     fi ;;
   off)
     if [ -s "$orig" ]; then
-      txt=$(cat "$origtext" 2>/dev/null); [ -n "$txt" ] || txt="$WHITE"
+      txt=$(cat "$origtext" 2>/dev/null); valid_rgb "$txt" || txt="$WHITE"
       paint "$(cat "$orig")" "$txt"
     fi
     rm -f "$orig" "$origtext" "$livef"

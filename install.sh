@@ -8,8 +8,15 @@ DIR="$HOME/.claude/status-light"
 [ -f "$DIR/status-light.sh" ] || { echo "Put this folder at $DIR first."; exit 1; }
 chmod +x "$DIR/status-light.sh"
 mkdir -p "$DIR/.state"
+chmod 700 "$DIR/.state"; [ -f "$DIR/projects.conf" ] && chmod 600 "$DIR/projects.conf"
 S="$HOME/.claude/settings.json"
-[ -f "$S" ] && cp "$S" "$S.bak-statuslight" || echo '{}' > "$S"
+if [ -f "$S" ]; then
+  # Keep the very first backup (the pre-install settings); never overwrite it.
+  [ -f "$S.bak-statuslight" ] || cp "$S" "$S.bak-statuslight"
+  python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$S" || { echo "settings.json is not valid JSON; not touching it."; exit 1; }
+else
+  echo '{}' > "$S"
+fi
 python3 - "$S" <<'PY'
 import json, sys
 p = sys.argv[1]
