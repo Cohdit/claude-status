@@ -149,6 +149,13 @@ except Exception: pass' 2>/dev/null)
 WHITE="{65535, 65535, 65535}"
 case "$state" in
   busy|idle)
+    # Already showing this state (e.g. busy after every tool step): nothing to do.
+    if [ "$(cat "$modef" 2>/dev/null)" = "$state" ] && [ -s "$livef" ] && [ -s "$orig" ]; then
+      [ "${STATUS_LIGHT_LABELS:-1}" = 1 ] || exit 0
+      old=$(cat "$labelf" 2>/dev/null); session_label
+      [ "$(cat "$labelf" 2>/dev/null)" = "$old" ] || show_title "$state" "$(cat "$livef")"
+      exit 0
+    fi
     save_original; c=$(pick_colour)
     echo "$state" > "$modef"
     [ "${STATUS_LIGHT_LABELS:-1}" = 1 ] && session_label
