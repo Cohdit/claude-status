@@ -5,7 +5,8 @@ Built for the macOS **Terminal.app**.
 
 - **Dark red** background: Claude is working.
 - **Your project's own colour** (green, blue, purple, amber or teal): Claude is waiting for you.
-- The window title says `🔴 WORKING` or `🟢 YOUR TURN`, plus the project folder and its colour.
+- The window title says `🔴 WORKING` or `🟢 YOUR TURN`, the project folder, a 2-5 word summary of
+  the task (for example `Fix Login Redirect`) and the window's colour.
 - Text is set to white, and every background is dark enough that Claude's grey text stays readable.
 
 ## Install
@@ -33,6 +34,14 @@ cd ~/.claude/status-light && git pull
   same colours everywhere.
 
 Keep backgrounds very dark so the text stays readable.
+
+## Task labels
+
+When you send a prompt, Claude Haiku writes a 2-5 word label for the task in the background
+(a few seconds; Claude is never held up). Short replies like "yes" keep the current label.
+This makes one small Haiku call per prompt, using your normal Claude login, with no tools,
+hooks, plugins or MCP servers. To turn labels off, add `"STATUS_LIGHT_LABELS": "0"` under
+`env` in `~/.claude/settings.json`.
 
 ## How it works
 

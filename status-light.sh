@@ -3,13 +3,16 @@
 #   busy -> RUNNING colour (red) in every window   title "🔴 WORKING — <folder> [COLOUR]"
 #   idle -> the project folder's own colour         title "🟢 YOUR TURN — <folder> [COLOUR]"
 #   off  -> restore the window's original colours
+# The title also shows a 2-5 word summary of the current task, written in the
+# background by Claude Haiku from your latest prompt (set STATUS_LIGHT_LABELS=0 to turn off).
 # Palette lives in colours.conf; project -> colour in projects.conf (private).
 # Usage: status-light.sh <busy|idle|off> [ttysNNN]   (tty only for manual use)
 # Never blocks Claude: always exits 0.
 
 state="$1"; target="$2"
 umask 077   # state and project files are private to this user
-[ -t 0 ] || cat >/dev/null 2>&1   # drain hook JSON from stdin
+[ "${STATUS_LIGHT_SKIP:-0}" = 1 ] && exit 0   # the background summary call must not repaint anything
+hook_json=""; [ -t 0 ] || hook_json=$(cat 2>/dev/null)
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 conf="$here/colours.conf"
@@ -38,6 +41,7 @@ project=$(basename "$PWD" | LC_ALL=C tr -cd 'A-Za-z0-9._ -' | cut -c1-60)
 project=${project// /_}
 
 orig="$dir/$tname.bg"; origtext="$dir/$tname.text"; livef="$dir/$tname.colour"
+labelf="$dir/$tname.label"; modef="$dir/$tname.mode"
 
 hex_of()  { awk -v n="$1" '$1=="colour" && $2==n && $3 ~ /^[0-9A-Fa-f]{6}$/ {print $3; exit}' "$conf"; }
 to_as()   { local h=$1; [[ "$h" =~ ^[0-9A-Fa-f]{6}$ ]] || h=000000; printf '{%d, %d, %d}' $((16#${h:0:2}*257)) $((16#${h:2:2}*257)) $((16#${h:4:2}*257)); }
@@ -111,22 +115,60 @@ paint() {  # $1 background, $2 text
 
 set_title() { printf '\033]0;%s\007' "$1" > "$tty" 2>/dev/null; }
 
+# Only safe printable characters from the summary reach the title.
+clean_label() { LC_ALL=C tr -cd 'A-Za-z0-9 &+/.,-' | tr -s ' ' | sed 's/^ //; s/ $//' | cut -c1-40; }
+
+show_title() {  # $1 busy|idle, $2 colour name
+  local label=""; [ -s "$labelf" ] && label=" · $(clean_label < "$labelf")"
+  if [ "$1" = busy ]; then set_title "🔴 WORKING — $project$label  [$2]"
+  else set_title "🟢 YOUR TURN — $project$label  [$2]"; fi
+}
+
+# Ask Claude Haiku for a short task label, in the background, then refresh the title.
+summarise() {
+  [ "${STATUS_LIGHT_LABELS:-1}" = 1 ] || return 0
+  local prompt
+  prompt=$(printf '%s' "$hook_json" | python3 -I -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit()
+if d.get("hook_event_name") == "UserPromptSubmit":
+    print(str(d.get("prompt", ""))[:1500])' 2>/dev/null)
+  # Short replies ("yes", "ok go ahead") keep the current label: no call needed.
+  [ ${#prompt} -ge 20 ] || return 0
+  command -v claude >/dev/null 2>&1 || return 0
+  local current="(none)"; [ -s "$labelf" ] && current=$(clean_label < "$labelf")
+  (
+    new=$(printf 'You name terminal windows so a developer can tell them apart.\nProject folder: %s\nCurrent label: %s\nThe developer just asked Claude:\n<request>\n%s\n</request>\nReply with ONLY a 2-5 word label in Title Case saying what is being achieved, e.g. "Fix Login Redirect" or "Add CSV Export". No quotes, no punctuation. If the request continues the same task, reply with the current label unchanged.' \
+            "$project" "$current" "$prompt" |
+          STATUS_LIGHT_SKIP=1 claude -p --model haiku --setting-sources "" --strict-mcp-config \
+            --no-session-persistence --disable-slash-commands --tools "" 2>/dev/null | head -1 | clean_label)
+    [ -n "$new" ] || exit 0
+    [ -s "$livef" ] || exit 0          # session ended meanwhile
+    printf '%s\n' "$new" > "$labelf"
+    show_title "$(cat "$modef" 2>/dev/null)" "$(cat "$livef")"
+  ) </dev/null >/dev/null 2>&1 &
+  disown
+}
+
 WHITE="{65535, 65535, 65535}"
 case "$state" in
   busy|idle)
     save_original; c=$(pick_colour)
-    if [ "$state" = busy ]; then
-      paint "$(to_as "$(hex_of RUNNING)")" "$WHITE"; set_title "🔴 WORKING — $project  [$c]"
-    else
-      paint "$(to_as "$(hex_of "$c")")" "$WHITE"; set_title "🟢 YOUR TURN — $project  [$c]"
-    fi ;;
+    echo "$state" > "$modef"
+    if [ "$state" = busy ]; then paint "$(to_as "$(hex_of RUNNING)")" "$WHITE"
+    else paint "$(to_as "$(hex_of "$c")")" "$WHITE"; fi
+    show_title "$state" "$c" ;;
   off)
     if [ -s "$orig" ]; then
       txt=$(cat "$origtext" 2>/dev/null); valid_rgb "$txt" || txt="$WHITE"
       paint "$(cat "$orig")" "$txt"
     fi
-    rm -f "$orig" "$origtext" "$livef"
+    rm -f "$orig" "$origtext" "$livef" "$labelf" "$modef"
     set_title "$project" ;;
 esac
 wait
+[ "$state" = busy ] && summarise
 exit 0
