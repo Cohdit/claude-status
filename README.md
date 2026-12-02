@@ -5,8 +5,8 @@ Built for the macOS **Terminal.app**.
 
 - **Dark red** background: Claude is working.
 - **Your project's own colour** (green, blue, purple, amber or teal): Claude is waiting for you.
-- The window title says `🔴 WORKING` or `🟢 YOUR TURN`, the project folder, a 2-5 word summary of
-  the task (for example `Fix Login Redirect`) and the window's colour.
+- The window title says `🔴 WORKING` or `🟢 YOUR TURN`, the project folder, what the session is
+  about (for example `Claude Code terminal status indicator`) and the window's colour.
 - Text is set to white, and every background is dark enough that Claude's grey text stays readable.
 
 ## Install
@@ -35,20 +35,21 @@ cd ~/.claude/status-light && git pull
 
 Keep backgrounds very dark so the text stays readable.
 
-## Task labels
+## Session labels
 
-When you send a prompt, Claude Haiku reads your last few requests in that session and writes
-a 2-5 word label in the background (a few seconds; Claude is never held up). Short replies like
-"yes" keep the current label. A window with no label yet gets one on its next step.
+The title shows what the session is about, using the title Claude Code itself keeps for each
+session. It is read from the session's transcript, so it costs **no tokens**.
+
+- Name a session yourself with `/rename <name>` in Claude Code. Your name always wins.
+- Otherwise Claude Code's automatic session title is used.
 
 To label a window straight away from its conversation file:
 
 ```bash
 ~/.claude/status-light/status-light.sh relabel ttys003 ~/.claude/projects/<project>/<session-id>.jsonl
 ```
-This makes one small Haiku call per prompt, using your normal Claude login, with no tools,
-hooks, plugins or MCP servers. To turn labels off, add `"STATUS_LIGHT_LABELS": "0"` under
-`env` in `~/.claude/settings.json`.
+
+To turn labels off, add `"STATUS_LIGHT_LABELS": "0"` under `env` in `~/.claude/settings.json`.
 
 ## How it works
 

@@ -3,11 +3,11 @@
 #   busy -> RUNNING colour (red) in every window   title "🔴 WORKING — <folder> [COLOUR]"
 #   idle -> the project folder's own colour         title "🟢 YOUR TURN — <folder> [COLOUR]"
 #   off  -> restore the window's original colours
-# The title also shows a 2-5 word summary of the current task, written in the
-# background by Claude Haiku from your latest prompt (set STATUS_LIGHT_LABELS=0 to turn off).
+# The title also shows the session's title, as kept by Claude Code (your /rename name,
+# or its automatic title). Set STATUS_LIGHT_LABELS=0 to turn this off.
 # Palette lives in colours.conf; project -> colour in projects.conf (private).
 # Usage: status-light.sh <busy|idle|off> [ttysNNN]   (tty only for manual use)
-#        status-light.sh relabel ttysNNN <transcript.jsonl>   (label a window now)
+#        status-light.sh relabel ttysNNN <transcript.jsonl>   (label a window from its session now)
 # Never blocks Claude: always exits 0.
 
 state="$1"; target="$2"; transcript_arg="$3"
@@ -117,7 +117,7 @@ paint() {  # $1 background, $2 text
 set_title() { printf '\033]0;%s\007' "$1" > "$tty" 2>/dev/null; }
 
 # Only safe printable characters from the summary reach the title.
-clean_label() { LC_ALL=C tr -cd 'A-Za-z0-9 &+/.,-' | tr -s ' ' | sed 's/^ //; s/ $//' | cut -c1-40; }
+clean_label() { LC_ALL=C tr -cd 'A-Za-z0-9 &+/.,:()-' | tr -s ' ' | sed 's/^ //; s/ $//' | cut -c1-50; }
 
 show_title() {  # $1 busy|idle, $2 colour name
   local label=""; [ -s "$labelf" ] && label=" · $(clean_label < "$labelf")"
@@ -125,75 +125,25 @@ show_title() {  # $1 busy|idle, $2 colour name
   else set_title "🟢 YOUR TURN — $project$label  [$2]"; fi
 }
 
-# Recent things the developer asked in this session (newest last), from the hook
-# JSON and the session transcript. Prints nothing if there is nothing useful.
-recent_requests() {
-  printf '%s' "$hook_json" | python3 -I -c '
-import json, sys
-tp = sys.argv[1]; latest = ""
-try:
-    d = json.load(sys.stdin)
-    tp = tp or d.get("transcript_path", "")
-    if d.get("hook_event_name") == "UserPromptSubmit":
-        latest = str(d.get("prompt", ""))
-except Exception:
-    pass
-asks = []
-try:
-    with open(tp) as f:
-        for line in f:
-            try:
-                e = json.loads(line)
-            except Exception:
-                continue
-            if e.get("type") != "user" or e.get("isMeta"):
-                continue
-            c = (e.get("message") or {}).get("content")
-            if isinstance(c, list):
-                c = " ".join(p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text")
-            if isinstance(c, str) and len(c.strip()) >= 20 and not c.lstrip().startswith("<"):
-                asks.append(c.strip())
-except Exception:
-    pass
-if latest and (not asks or asks[-1] != latest.strip()):
-    asks.append(latest.strip())
-asks = [a[:600] for a in asks[-3:]]
-print("\n---\n".join(asks))' "$1" 2>/dev/null
-}
-
-# Ask Claude Haiku for a short task label, in the background, then refresh the title.
-# $1: transcript path (optional; otherwise taken from the hook JSON). $2: "force" to
-# label even when the latest prompt is a short reply.
-summarise() {
-  [ "${STATUS_LIGHT_LABELS:-1}" = 1 ] || return 0
-  command -v claude >/dev/null 2>&1 || return 0
-  if [ "$2" != force ]; then
-    # Short replies ("yes", "go ahead") keep the current label: no call needed.
-    local latest
-    latest=$(printf '%s' "$hook_json" | python3 -I -c 'import json,sys
-try: print(json.load(sys.stdin).get("prompt",""))
+# Session label = the title Claude Code itself keeps for the session: your own name
+# from /rename if you set one, otherwise its automatic title (which describes the
+# session as a whole, not the latest message). Read from the transcript: no tokens.
+session_label() {
+  local tp="$1"
+  if [ -z "$tp" ]; then
+    tp=$(printf '%s' "$hook_json" | python3 -I -c 'import json,sys
+try: print(json.load(sys.stdin).get("transcript_path",""))
 except Exception: pass' 2>/dev/null)
-    [ ${#latest} -ge 20 ] || [ ! -s "$labelf" ] || return 0
   fi
-  local asks; asks=$(recent_requests "$1")
-  [ -n "$asks" ] || return 0
-  # One summary at a time per window (a stale lock older than a minute is ignored).
-  local lock="$dir/$tname.pending"
-  if [ -f "$lock" ] && [ -n "$(find "$lock" -mmin -1 2>/dev/null)" ]; then return 0; fi
-  : > "$lock"
-  local current="(none)"; [ -s "$labelf" ] && current=$(clean_label < "$labelf")
-  (
-    trap 'rm -f "$lock"' EXIT
-    new=$(printf 'You name terminal windows so a developer can tell at a glance what each one is achieving.\nProject folder: %s\nCurrent label: %s\nThe developer'"'"'s recent requests to Claude in this window, newest last:\n<requests>\n%s\n</requests>\nReply with ONLY a 2-5 word label in Title Case naming the outcome being worked on now, e.g. "Fix Login Redirect" or "Add CSV Export". No quotes, no punctuation. If the newest request continues the same task, reply with the current label unchanged.' \
-            "$project" "$current" "$asks" |
-          STATUS_LIGHT_SKIP=1 claude -p --model haiku --setting-sources "" --strict-mcp-config \
-            --no-session-persistence --disable-slash-commands --tools "" 2>/dev/null | head -1 | clean_label)
-    [ -n "$new" ] || exit 0
-    [ -s "$livef" ] || exit 0          # session ended meanwhile
-    printf '%s\n' "$new" > "$labelf"
-    show_title "$(cat "$modef" 2>/dev/null)" "$(cat "$livef")"
-  ) </dev/null >/dev/null 2>&1 &
-  disown
+  [ -n "$tp" ] && printf '%s\n' "$tp" > "$transf"
+  [ -n "$tp" ] || tp=$(cat "$transf" 2>/dev/null)
+  [ -f "$tp" ] || return 0
+  local t
+  t=$(grep -a '"type":"custom-title"' "$tp" 2>/dev/null | tail -1 | sed -n 's/.*"customTitle":"\([^"]*\)".*/\1/p')
+  [ -n "$t" ] || t=$(grep -a '"type":"ai-title"' "$tp" 2>/dev/null | tail -1 | sed -n 's/.*"aiTitle":"\([^"]*\)".*/\1/p')
+  t=$(printf '%s' "$t" | clean_label)
+  [ -n "$t" ] && printf '%s\n' "$t" > "$labelf"
+  return 0
 }
 
 WHITE="{65535, 65535, 65535}"
@@ -201,6 +151,7 @@ case "$state" in
   busy|idle)
     save_original; c=$(pick_colour)
     echo "$state" > "$modef"
+    [ "${STATUS_LIGHT_LABELS:-1}" = 1 ] && session_label
     if [ "$state" = busy ]; then paint "$(to_as "$(hex_of RUNNING)")" "$WHITE"
     else paint "$(to_as "$(hex_of "$c")")" "$WHITE"; fi
     show_title "$state" "$c" ;;
@@ -208,6 +159,7 @@ case "$state" in
     [ -f "$transcript_arg" ] || { echo "usage: status-light.sh relabel ttysNNN <transcript.jsonl>" >&2; exit 1; }
     save_original; c=$(pick_colour)
     [ -s "$modef" ] || echo idle > "$modef"
+    session_label "$transcript_arg"
     show_title "$(cat "$modef")" "$c" ;;
   off)
     if [ -s "$orig" ]; then
@@ -218,8 +170,4 @@ case "$state" in
     set_title "$project" ;;
 esac
 wait
-case "$state" in
-  busy)    summarise ;;
-  relabel) summarise "$transcript_arg" force; sleep 0.2 ;;
-esac
 exit 0
