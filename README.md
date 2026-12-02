@@ -66,6 +66,10 @@ Session ▰▰▰▰▰▰▱▱▱▱ 57% · resets 12:10am │ Week 45% │ Co
 Green under 50%, amber from 50%, red from 80%. The numbers come from Claude Code itself,
 so the line makes no API calls and uses no tokens.
 
+Each window only hears about usage when it gets a reply, so an idle window would fall behind.
+All windows therefore share the newest numbers through `.state/usage.json`, and each line
+refreshes every 15 seconds (`refreshInterval` in the `statusLine` setting).
+
 ## How it works
 
 Claude Code [hooks](https://docs.claude.com/en/docs/claude-code/hooks) run `status-light.sh`

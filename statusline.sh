@@ -32,8 +32,44 @@ def when(ts):
         s = time.strftime("%a ", t) + s
     return s
 
+# Each window only learns usage from its own latest reply, so idle windows go stale.
+# Share the newest numbers across windows through a small cache file. Usage only goes
+# up within a limit window, so for the same reset time the higher number is the newer one.
+import os
+cache = os.path.join(os.path.expanduser("~/.claude/status-light/.state"), "usage.json")
+try:
+    shared = json.load(open(cache))
+except Exception:
+    shared = {}
+mine = d.get("rate_limits") or {}
+now = time.time()
+rl = {}
+for k in ("five_hour", "seven_day"):
+    a, b = mine.get(k) or {}, shared.get(k) or {}
+    def ok(x):
+        return isinstance(x.get("resets_at"), (int, float)) and isinstance(x.get("used_percentage"), (int, float))
+    best = None
+    for x in (a, b):
+        if not ok(x):
+            continue
+        if best is None or x["resets_at"] > best["resets_at"] or (
+                x["resets_at"] == best["resets_at"] and x["used_percentage"] > best["used_percentage"]):
+            best = x
+    if best is not None:
+        if best["resets_at"] <= now:          # that limit window has already reset
+            best = {"used_percentage": 0, "resets_at": None}
+        rl[k] = best
+if rl and rl != shared:
+    try:
+        os.makedirs(os.path.dirname(cache), mode=0o700, exist_ok=True)
+        tmp = f"{cache}.{os.getpid()}"
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+            json.dump({k: v for k, v in rl.items() if v.get("resets_at")}, f)
+        os.replace(tmp, cache)
+    except Exception:
+        pass
+
 parts = []
-rl = d.get("rate_limits") or {}
 five = rl.get("five_hour") or {}
 p = pct(five.get("used_percentage"))
 if p is not None:

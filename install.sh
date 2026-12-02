@@ -38,7 +38,7 @@ s.setdefault("env", {})["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"] = "1"
 # Usage status line, unless you already use a different one.
 sl = s.get("statusLine") or {}
 if not sl or "status-light" in sl.get("command", ""):
-    s["statusLine"] = {"type": "command", "command": "~/.claude/status-light/statusline.sh"}
+    s["statusLine"] = {"type": "command", "command": "~/.claude/status-light/statusline.sh", "refreshInterval": 15}
 else:
     print("Kept your existing statusLine; to use the usage line set it to ~/.claude/status-light/statusline.sh")
 json.dump(s, open(p, "w"), indent=2)
