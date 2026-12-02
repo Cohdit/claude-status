@@ -6,7 +6,7 @@
 set -e
 DIR="$HOME/.claude/status-light"
 [ -f "$DIR/status-light.sh" ] || { echo "Put this folder at $DIR first."; exit 1; }
-chmod +x "$DIR/status-light.sh"
+chmod +x "$DIR/status-light.sh" "$DIR/statusline.sh"
 mkdir -p "$DIR/.state"
 chmod 700 "$DIR/.state"; [ -f "$DIR/projects.conf" ] && chmod 600 "$DIR/projects.conf"
 S="$HOME/.claude/settings.json"
@@ -35,6 +35,12 @@ for ev, st in [("SessionStart","idle"),("UserPromptSubmit","busy"),("PostToolUse
     hooks.setdefault(ev, []).append({"hooks": [{"type": "command",
         "command": f"~/.claude/status-light/status-light.sh {st}", "timeout": 10}]})
 s.setdefault("env", {})["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"] = "1"
+# Usage status line, unless you already use a different one.
+sl = s.get("statusLine") or {}
+if not sl or "status-light" in sl.get("command", ""):
+    s["statusLine"] = {"type": "command", "command": "~/.claude/status-light/statusline.sh"}
+else:
+    print("Kept your existing statusLine; to use the usage line set it to ~/.claude/status-light/statusline.sh")
 json.dump(s, open(p, "w"), indent=2)
 PY
 echo "Status light installed. Restart your Claude Code windows."

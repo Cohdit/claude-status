@@ -51,6 +51,21 @@ To label a window straight away from its conversation file:
 
 To turn labels off, add `"STATUS_LIGHT_LABELS": "0"` under `env` in `~/.claude/settings.json`.
 
+## Usage line
+
+The bottom of each Claude Code window shows your live plan usage in one line:
+
+```
+Session ▰▰▰▰▰▰▱▱▱▱ 57% · resets 12:10am │ Week 45% │ Context 12%
+```
+
+- **Session**: the current 5-hour usage limit (the "Current session" bar on claude.ai), and when it resets.
+- **Week**: the 7-day limit.
+- **Context**: how full this conversation's context window is.
+
+Green under 50%, amber from 50%, red from 80%. The numbers come from Claude Code itself,
+so the line makes no API calls and uses no tokens.
+
 ## How it works
 
 Claude Code [hooks](https://docs.claude.com/en/docs/claude-code/hooks) run `status-light.sh`
