@@ -1,180 +1,131 @@
 #!/bin/bash
-# Claude Code status light for macOS Terminal.app.
-#   busy -> RUNNING colour (red) in every window   title "🔴 WORKING — <folder> [COLOUR]"
-#   idle -> the project folder's own colour         title "🟢 YOUR TURN — <folder> [COLOUR]"
-#   off  -> restore the window's original colours
-# The title also shows the session's title, as kept by Claude Code (your /rename name,
-# or its automatic title). Set STATUS_LIGHT_LABELS=0 to turn this off.
-# Palette lives in colours.conf; project -> colour in projects.conf (private).
-# Usage: status-light.sh <busy|idle|off> [ttysNNN]   (tty only for manual use)
-#        status-light.sh relabel ttysNNN <transcript.jsonl>   (label a window from its session now)
-# Never blocks Claude: always exits 0.
+# Claude Code status light for macOS Terminal. Run by Claude Code hooks:
+#   status-light.sh busy  -> dark red background     (Claude is working)
+#   status-light.sh idle  -> the project's colour    (Claude needs you)
+#   status-light.sh off   -> original colours back   (session ended)
+# It never blocks Claude: every path exits 0.
 
-state="$1"; target="$2"; transcript_arg="$3"
-umask 077   # state and project files are private to this user
-[ "${STATUS_LIGHT_SKIP:-0}" = 1 ] && exit 0   # the background summary call must not repaint anything
-hook_json=""; [ -t 0 ] || hook_json=$(cat 2>/dev/null)
+umask 077
+state=$1
+here=$(cd "$(dirname "$0")" && pwd)
+dir=$here/.state
+projects=$here/projects.conf
+mkdir -p "$dir"; touch "$projects"
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-conf="$here/colours.conf"
-projects="$here/projects.conf"; [ -f "$projects" ] || : > "$projects"
-dir="$here/.state"; mkdir -p "$dir"
-
-# Find this session's terminal (hooks have no tty; walk up to the claude process).
-tty=""
-if [ -n "$target" ]; then
-  target="${target#/dev/}"
-  [[ "$target" =~ ^ttys[0-9]+$ ]] || exit 0
-  tty="/dev/$target"
-else
-  pid=$$
-  while [ "${pid:-1}" -gt 1 ]; do
-    t=$(ps -o tty= -p "$pid" 2>/dev/null | tr -d ' ')
-    if [[ "$t" =~ ^ttys[0-9]+$ ]]; then tty="/dev/$t"; break; fi
-    pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
-  done
-fi
-[ -z "$tty" ] && exit 0
-tname=$(basename "$tty")
-# Folder name goes into the window title and projects.conf: allow only safe printable characters.
-project=$(basename "$PWD" | LC_ALL=C tr -cd 'A-Za-z0-9._ -' | cut -c1-60)
-[ -n "$project" ] || project="project"
-project=${project// /_}
-
-orig="$dir/$tname.bg"; origtext="$dir/$tname.text"; livef="$dir/$tname.colour"
-labelf="$dir/$tname.label"; modef="$dir/$tname.mode"; transf="$dir/$tname.transcript"
-
-hex_of()  { awk -v n="$1" '$1=="colour" && $2==n && $3 ~ /^[0-9A-Fa-f]{6}$/ {print $3; exit}' "$conf"; }
-to_as()   { local h=$1; [[ "$h" =~ ^[0-9A-Fa-f]{6}$ ]] || h=000000; printf '{%d, %d, %d}' $((16#${h:0:2}*257)) $((16#${h:2:2}*257)) $((16#${h:4:2}*257)); }
-palette() { awk '$1=="colour" && $2!="RUNNING" && $2 ~ /^[A-Z]+$/ {print $2}' "$conf"; }
-saved_for() { awk -v p="$1" '$1=="folder" && $2==p && $3 ~ /^[A-Z]+$/ {print $3; exit}' "$projects"; }
-# AppleScript colour literal, e.g. {6447, 7462, 10000}. Anything else is rejected, so
-# nothing read from a file can ever be run as AppleScript.
-valid_rgb() { [[ "$1" =~ ^\{[0-9]{1,5},\ [0-9]{1,5},\ [0-9]{1,5}\}$ ]]; }
-
-# Colours currently shown by OTHER live Claude windows.
-live_used() {
-  for f in "$dir"/*.colour; do
-    [ -e "$f" ] || continue
-    other=$(basename "$f" .colour); [ "$other" = "$tname" ] && continue
-    if ps -t "$other" -o comm= 2>/dev/null | grep -q claude; then grep -E '^[A-Z]+$' "$f"
-    else rm -f "$f" "$dir/$other.bg" "$dir/$other.text"; fi
-  done
+# Colours as Terminal RGB (0-65535). All very dark, so white text stays readable.
+RED="19018 0 0"
+NAMES=(GREEN BLUE PURPLE AMBER TEAL MAGENTA SKY OLIVE INDIGO GREY)
+rgb() {
+  case $1 in
+    GREEN) echo "0 10794 3598" ;;      BLUE) echo "0 8224 23130" ;;
+    PURPLE) echo "14392 0 24672" ;;    AMBER) echo "14906 9766 0" ;;
+    TEAL) echo "0 12336 14392" ;;      MAGENTA) echo "19018 0 16448" ;;
+    SKY) echo "0 10280 19018" ;;       OLIVE) echo "9766 11822 0" ;;
+    INDIGO) echo "7196 4112 32896" ;;  GREY) echo "9766 9766 9766" ;;
+  esac
 }
 
-pick_colour() {
-  # Keep whatever this window already has for the rest of the session.
-  if [ -s "$livef" ]; then c=$(cat "$livef"); [[ "$c" =~ ^[A-Z]+$ ]] && { echo "$c"; return; }; fi
-  used=" $(live_used | tr '\n' ' ') "
-  c=$(saved_for "$project")
-  if [ -z "$c" ]; then
-    # New project: first colour not assigned to any project, else first not live.
-    assigned=" $(awk '$1=="folder"{print $3}' "$projects" | tr '\n' ' ') "
-    for n in $(palette); do case "$assigned" in *" $n "*) ;; *) c=$n; break;; esac; done
-    [ -z "$c" ] && for n in $(palette); do case "$used" in *" $n "*) ;; *) c=$n; break;; esac; done
-    [ -z "$c" ] && c=$(palette | head -1)
-    printf 'folder %-15s %s\n' "$project" "$c" >> "$projects"
-  else
-    # Same project open twice: borrow a free colour for the second window (not saved).
-    case "$used" in *" $c "*)
-      for n in $(palette); do case "$used" in *" $n "*) ;; *) c=$n; break;; esac; done;;
-    esac
-  fi
-  echo "$c" > "$livef"; echo "$c"
-}
+# The hook JSON tells us the session's transcript (for its title). Read it first.
+transcript=""
+[ -t 0 ] || transcript=$(grep -o -m1 '"transcript_path": *"[^"]*"' | sed 's/.*: *"//; s/"$//')
 
-on_tab() {
-  osascript 2>/dev/null <<EOF
-tell application "Terminal"
-  repeat with w in windows
-    repeat with t in tabs of w
-      if tty of t is "$tty" then
-        $1
-      end if
+# Hooks have no terminal of their own: walk up to the Claude process that does.
+tty="" pid=$$
+while [ "${pid:-0}" -gt 1 ]; do
+  read -r t ppid < <(ps -o tty=,ppid= -p "$pid" 2>/dev/null)
+  if [[ $t =~ ^ttys[0-9]+$ ]]; then tty=$t; break; fi
+  pid=$ppid
+done
+[ -n "$tty" ] || exit 0
+f=$dir/$tty
+
+# Keep only safe characters: these strings end up in the window title.
+safe() { LC_ALL=C tr -cd 'A-Za-z0-9 ._:&+/()-' | tr -s ' ' | cut -c1-50; }
+project=$(basename "$PWD" | safe | tr ' ' '_')
+project=${project:-project}
+
+# Colour this tab ("r g b" background), or with "profile" put back the colours of
+# the tab's own Terminal profile. Nothing to remember, nothing to go stale.
+paint() {
+  osascript - "/dev/$tty" "$1" <<'EOF' >/dev/null 2>&1
+on run {ttyPath, bg}
+  tell application "Terminal"
+    repeat with w in windows
+      repeat with t in tabs of w
+        if tty of t is ttyPath then
+          if bg is "profile" then
+            set p to settings set (name of current settings of t)
+            set background color of t to background color of p
+            set normal text color of t to normal text color of p
+            set bold text color of t to bold text color of p
+          else
+            set c to words of bg
+            set background color of t to {(item 1 of c) as integer, (item 2 of c) as integer, (item 3 of c) as integer}
+            set normal text color of t to {65535, 65535, 65535}
+            set bold text color of t to {65535, 65535, 65535}
+          end if
+          return
+        end if
+      end repeat
     end repeat
-  end repeat
-end tell
+  end tell
+end run
 EOF
 }
 
-save_original() {
-  [ -s "$orig" ] && return
-  on_tab 'set c to background color of t
-        return "{" & (item 1 of c) & ", " & (item 2 of c) & ", " & (item 3 of c) & "}"' > "$orig"
-  on_tab 'set c to normal text color of t
-        return "{" & (item 1 of c) & ", " & (item 2 of c) & ", " & (item 3 of c) & "}"' > "$origtext"
-  valid_rgb "$(cat "$orig" 2>/dev/null)" || rm -f "$orig" "$origtext"
-}
+set_title() { printf '\033]0;%s\007' "$1" > "/dev/$tty" 2>/dev/null; }
 
-paint() {  # $1 background, $2 text
-  valid_rgb "$1" && valid_rgb "$2" || return 0
-  on_tab "set background color of t to $1
-        set normal text color of t to $2
-        set bold text color of t to $2
-        return" >/dev/null &
-}
+if [ "$state" = off ]; then
+  paint profile
+  set_title "$project"
+  rm -f "$f".*
+  exit 0
+fi
+[ "$state" = busy ] || [ "$state" = idle ] || exit 0
 
-set_title() { printf '\033]0;%s\007' "$1" > "$tty" 2>/dev/null; }
-
-# Only safe printable characters from the summary reach the title.
-clean_label() { LC_ALL=C tr -cd 'A-Za-z0-9 &+/.,:()-' | tr -s ' ' | sed 's/^ //; s/ $//' | cut -c1-50; }
-
-show_title() {  # $1 busy|idle, $2 colour name
-  local label=""; [ -s "$labelf" ] && label=" · $(clean_label < "$labelf")"
-  if [ "$1" = busy ]; then set_title "🔴 WORKING — $project$label  [$2]"
-  else set_title "🟢 YOUR TURN — $project$label  [$2]"; fi
-}
-
-# Session label = the title Claude Code itself keeps for the session: your own name
-# from /rename if you set one, otherwise its automatic title (which describes the
-# session as a whole, not the latest message). Read from the transcript: no tokens.
-session_label() {
-  local tp="$1"
-  if [ -z "$tp" ]; then
-    tp=$(printf '%s' "$hook_json" | python3 -I -c 'import json,sys
-try: print(json.load(sys.stdin).get("transcript_path",""))
-except Exception: pass' 2>/dev/null)
+# This window's colour: the project's saved colour, or a free one for a new project.
+# A second window on the same project borrows a free colour for that session.
+pick_colour() {
+  local used=" " g other c n
+  for g in "$dir"/ttys*.colour; do
+    [ -e "$g" ] || continue
+    other=$(basename "$g" .colour)
+    [ "$other" = "$tty" ] && continue
+    if ps -t "$other" -o comm= 2>/dev/null | grep -q claude; then used+="$(cat "$g") "
+    else rm -f "$dir/$other".*; fi
+  done
+  c=$(awk -v p="$project" '$1 == p { print $2; exit }' "$projects")
+  if [ -z "$c" ]; then
+    local taken=" $(awk '!/^#/ { print $2 }' "$projects" | tr '\n' ' ') "
+    for n in "${NAMES[@]}"; do [[ $taken == *" $n "* ]] || { c=$n; break; }; done
+    # All 10 taken: cycle through them again (open windows still never share one).
+    c=${c:-${NAMES[$(( $(grep -vc '^#' "$projects") % ${#NAMES[@]} ))]}}
+    echo "$project $c" >> "$projects"
   fi
-  [ -n "$tp" ] && printf '%s\n' "$tp" > "$transf"
-  [ -n "$tp" ] || tp=$(cat "$transf" 2>/dev/null)
-  [ -f "$tp" ] || return 0
-  local t
-  t=$(grep -a '"type":"custom-title"' "$tp" 2>/dev/null | tail -1 | sed -n 's/.*"customTitle":"\([^"]*\)".*/\1/p')
-  [ -n "$t" ] || t=$(grep -a '"type":"ai-title"' "$tp" 2>/dev/null | tail -1 | sed -n 's/.*"aiTitle":"\([^"]*\)".*/\1/p')
-  t=$(printf '%s' "$t" | clean_label)
-  [ -n "$t" ] && printf '%s\n' "$t" > "$labelf"
-  return 0
+  if [[ $used == *" $c "* ]]; then
+    for n in "${NAMES[@]}"; do [[ $used == *" $n "* ]] || { c=$n; break; }; done
+  fi
+  echo "$c"
 }
+colour=$(cat "$f.colour" 2>/dev/null)
+[ -n "$(rgb "$colour")" ] || { colour=$(pick_colour); echo "$colour" > "$f.colour"; }
 
-WHITE="{65535, 65535, 65535}"
-case "$state" in
-  busy|idle)
-    # Already showing this state (e.g. busy after every tool step): nothing to do.
-    if [ "$(cat "$modef" 2>/dev/null)" = "$state" ] && [ -s "$livef" ] && [ -s "$orig" ]; then
-      [ "${STATUS_LIGHT_LABELS:-1}" = 1 ] || exit 0
-      old=$(cat "$labelf" 2>/dev/null); session_label
-      [ "$(cat "$labelf" 2>/dev/null)" = "$old" ] || show_title "$state" "$(cat "$livef")"
-      exit 0
-    fi
-    save_original; c=$(pick_colour)
-    echo "$state" > "$modef"
-    [ "${STATUS_LIGHT_LABELS:-1}" = 1 ] && session_label
-    if [ "$state" = busy ]; then paint "$(to_as "$(hex_of RUNNING)")" "$WHITE"
-    else paint "$(to_as "$(hex_of "$c")")" "$WHITE"; fi
-    show_title "$state" "$c" ;;
-  relabel)
-    [ -f "$transcript_arg" ] || { echo "usage: status-light.sh relabel ttysNNN <transcript.jsonl>" >&2; exit 1; }
-    save_original; c=$(pick_colour)
-    [ -s "$modef" ] || echo idle > "$modef"
-    session_label "$transcript_arg"
-    show_title "$(cat "$modef")" "$c" ;;
-  off)
-    if [ -s "$orig" ]; then
-      txt=$(cat "$origtext" 2>/dev/null); valid_rgb "$txt" || txt="$WHITE"
-      paint "$(cat "$orig")" "$txt"
-    fi
-    rm -f "$orig" "$origtext" "$livef" "$labelf" "$modef" "$transf"
-    set_title "$project" ;;
-esac
-wait
+# What the session is about: your /rename name, else Claude Code's own title. No tokens.
+label=""
+if [ -f "$transcript" ]; then
+  label=$(grep -a '"type":"custom-title"' "$transcript" | tail -1 | sed -n 's/.*"customTitle":"\([^"]*\)".*/\1/p' | safe)
+  [ -n "$label" ] || label=$(grep -a '"type":"ai-title"' "$transcript" | tail -1 | sed -n 's/.*"aiTitle":"\([^"]*\)".*/\1/p' | safe)
+fi
+[ -n "$label" ] && label=" · $label"
+
+if [ "$state" = busy ]; then bg=$RED; title="🔴 WORKING — $project$label  [$colour]"
+else bg=$(rgb "$colour"); title="🟢 YOUR TURN — $project$label  [$colour]"; fi
+
+# Always rewrite the title: it is cheap, and something else may have changed it.
+set_title "$title"
+
+# Recolour only when the colour changes (not after every tool step).
+[ "$(cat "$f.bg" 2>/dev/null)" = "$bg" ] && exit 0
+echo "$bg" > "$f.bg"
+paint "$bg"   # ~0.15s, only on a change; in order, so colours never arrive out of sequence
 exit 0

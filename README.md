@@ -1,13 +1,27 @@
 # Claude Code status light
 
-See at a glance which Claude Code windows are busy and which need you.
-Built for the macOS **Terminal.app**.
+Run several Claude Code windows and see at a glance which ones need you.
+For **macOS Terminal**.
 
-- **Dark red** background: Claude is working.
-- **Your project's own colour** (green, blue, purple, amber or teal): Claude is waiting for you.
-- The window title says `🔴 WORKING` or `🟢 YOUR TURN`, the project folder, what the session is
-  about (for example `Claude Code terminal status indicator`) and the window's colour.
-- Text is set to white, and every background is dark enough that Claude's grey text stays readable.
+- **Red** window: Claude is working.
+- **Your project's colour**: Claude is waiting for you. Up to 10 projects each get their own
+  (green, blue, purple, amber, teal, magenta, sky, olive, indigo, grey).
+- **Window title**: `🔴 WORKING` or `🟢 YOUR TURN`, the project, and what the session is about.
+- **Bottom line**: your live plan usage.
+
+```
+Session ▰▰▰▰▰▰▱▱▱▱ 57% · resets 12:10am │ Week 45% │ Context 12%
+```
+
+| | Meaning |
+|---|---|
+| Session | Your 5-hour usage limit (same in every window) |
+| Week | Your 7-day usage limit (same in every window) |
+| Context | How full this window's conversation is |
+
+Green under 50%, amber from 50%, red from 80%.
+
+It costs nothing: no tokens, no extra API calls.
 
 ## Install
 
@@ -16,69 +30,30 @@ git clone https://github.com/Cohdit/claude-status.git ~/.claude/status-light
 bash ~/.claude/status-light/install.sh
 ```
 
-Then restart your Claude Code windows (`claude --continue` reopens the last conversation).
-If macOS asks "Terminal wants to control Terminal", click **Allow**.
+Restart your Claude Code windows (`claude --continue` keeps your conversation).
+If macOS asks *"Terminal wants to control Terminal"*, click **Allow**.
 
-## Update
+**Update:** `cd ~/.claude/status-light && git pull`
+**Uninstall:** `bash ~/.claude/status-light/install.sh --uninstall`
 
-```bash
-cd ~/.claude/status-light && git pull
-```
+## Customise
 
-## Choose colours
-
-- `colours.conf` sets the palette: `colour NAME HEX`. `RUNNING` is the busy colour shown in every window.
-- `projects.conf` gives each project folder its colour: `folder <project-folder> <COLOUR>`.
-  It is created automatically (new projects get the first unused colour) and is **not**
-  committed, so your project names stay private. Copy it between machines to keep the
-  same colours everywhere.
-
-Keep backgrounds very dark so the text stays readable.
-
-## Session labels
-
-The title shows what the session is about, using the title Claude Code itself keeps for each
-session. It is read from the session's transcript, so it costs **no tokens**.
-
-- Name a session yourself with `/rename <name>` in Claude Code. Your name always wins.
-- Otherwise Claude Code's automatic session title is used.
-
-To label a window straight away from its conversation file:
-
-```bash
-~/.claude/status-light/status-light.sh relabel ttys003 ~/.claude/projects/<project>/<session-id>.jsonl
-```
-
-To turn labels off, add `"STATUS_LIGHT_LABELS": "0"` under `env` in `~/.claude/settings.json`.
-
-## Usage line
-
-The bottom of each Claude Code window shows your live plan usage in one line:
-
-```
-Session ▰▰▰▰▰▰▱▱▱▱ 57% · resets 12:10am │ Week 45% │ Context 12%
-```
-
-- **Session**: the current 5-hour usage limit (the "Current session" bar on claude.ai), and when it resets.
-- **Week**: the 7-day limit.
-- **Context**: how full this conversation's context window is.
-
-Green under 50%, amber from 50%, red from 80%. The numbers come from Claude Code itself,
-so the line makes no API calls and uses no tokens.
-
-Each window only hears about usage when it gets a reply, so an idle window would fall behind.
-All windows therefore share the newest numbers through `.state/usage.json`, and each line
-refreshes every 15 seconds (`refreshInterval` in the `statusLine` setting).
+- **Name a session:** type `/rename My task` in Claude Code.
+- **Change a project's colour:** edit `projects.conf` (for example `my-app BLUE`).
+  It's created for you, stays on your computer and is never uploaded.
+- **Same colours on another Mac:** copy `projects.conf` across.
 
 ## How it works
 
-Claude Code [hooks](https://docs.claude.com/en/docs/claude-code/hooks) run `status-light.sh`
-when a session starts, when you send a prompt, after each tool runs, when Claude stops or
-needs your input, and when the session ends. The script finds the Terminal tab that the
-session runs in and recolours it with AppleScript. When you exit Claude, the tab's
-original colours come back.
+Claude Code runs `status-light.sh` at key moments (you send a message, a tool runs, Claude
+stops or needs you). The script recolours that Terminal tab and sets its title. The session
+name comes from Claude Code's own session title. When you quit Claude, the tab gets its
+normal colours back.
 
-## Uninstall
+`statusline.py` shows the usage numbers Claude Code already provides. Each window only
+hears about usage when it gets a reply, so windows share the newest numbers and refresh
+every 15 seconds.
 
-Remove the `status-light` entries from `hooks` in `~/.claude/settings.json`
-(the installer saves a backup as `settings.json.bak-statuslight`), then delete this folder.
+## Licence
+
+MIT
