@@ -45,14 +45,23 @@ If macOS asks *"Terminal wants to control Terminal"*, click **Allow**.
 
 ## How it works
 
-Claude Code runs `status-light.sh` at key moments (you send a message, a tool runs, Claude
-stops or needs you). The script recolours that Terminal tab and sets its title. The session
+Claude Code runs `status-light.sh` at key moments (you send a message, a tool or helper
+starts, Claude stops or needs you). The script recolours that Terminal tab and sets its title. Your colour
+only appears once Claude has truly stopped: it stays red while helpers (subagents) are still
+running, and waits 3 seconds in case Claude carries straight on. The session
 name comes from Claude Code's own session title. When you quit Claude, the tab gets its
 normal colours back.
 
 `statusline.py` shows the usage numbers Claude Code already provides. Each window only
 hears about usage when it gets a reply, so windows share the newest numbers and refresh
 every 15 seconds.
+
+## Troubleshooting
+
+- **Title flickers or shows Claude's own title:** the session was started before you installed
+  this. Quit it and run `claude --continue` (your conversation is kept).
+- **No colour at all:** same fix. If it persists, check System Settings → Privacy & Security →
+  Automation → Terminal is allowed to control Terminal.
 
 ## Licence
 

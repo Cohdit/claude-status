@@ -25,9 +25,14 @@ rgb() {
   esac
 }
 
-# The hook JSON tells us the session's transcript (for its title). Read it first.
-transcript=""
-[ -t 0 ] || transcript=$(grep -o -m1 '"transcript_path": *"[^"]*"' | sed 's/.*: *"//; s/"$//')
+# The hook's JSON input: the session transcript (for its title) and, when Claude
+# stops, any helpers (subagents, workflows) still running: they report back and
+# wake Claude, so that's still working. Shells and monitors don't count: a dev
+# server can run for hours with nothing happening.
+input=""; [ -t 0 ] || input=$(cat)
+transcript=$(grep -o -m1 '"transcript_path": *"[^"]*"' <<< "$input" | sed 's/.*: *"//; s/"$//')
+background=""
+grep -qE '"type": *"(subagent|workflow)"' <<< "$input" && background=" (helpers running)"
 
 # Hooks have no terminal of their own: walk up to the Claude process that does.
 tty="" pid=$$
@@ -118,14 +123,30 @@ if [ -f "$transcript" ]; then
 fi
 [ -n "$label" ] && label=" · $label"
 
-if [ "$state" = busy ]; then bg=$RED; title="🔴 WORKING — $project$label  [$colour]"
-else bg=$(rgb "$colour"); title="🟢 YOUR TURN — $project$label  [$colour]"; fi
+# Stopped, but helpers will wake Claude again: that's still working.
+[ -n "$background" ] && state=busy
 
-# Always rewrite the title: it is cheap, and something else may have changed it.
-set_title "$title"
+show() {  # $1 background colour, $2 title
+  set_title "$2"   # always: cheap, and something else may have changed it
+  [ "$(cat "$f.bg" 2>/dev/null)" = "$1" ] && return   # recolour only on a change
+  echo "$1" > "$f.bg"
+  paint "$1"
+}
 
-# Recolour only when the colour changes (not after every tool step).
-[ "$(cat "$f.bg" 2>/dev/null)" = "$bg" ] && exit 0
-echo "$bg" > "$f.bg"
-paint "$bg"   # ~0.15s, only on a change; in order, so colours never arrive out of sequence
+if [ "$state" = busy ]; then
+  rm -f "$f.wait"   # cancel any "your turn" that hasn't shown yet
+  show "$RED" "🔴 WORKING — $project$label$background  [$colour]"
+  exit 0
+fi
+
+# Your turn, but only if Claude is still stopped 3 seconds from now. Claude often
+# carries on straight away (another plugin's hook, a queued step), and a flash of
+# colour would pull your attention for nothing.
+echo $$ > "$f.wait"
+(
+  sleep 3
+  [ "$(cat "$f.wait" 2>/dev/null)" = "$$" ] || exit 0
+  rm -f "$f.wait"
+  show "$(rgb "$colour")" "🟢 YOUR TURN — $project$label  [$colour]"
+) </dev/null >/dev/null 2>&1 &
 exit 0

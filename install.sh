@@ -41,7 +41,8 @@ s.get("env", {}).pop("CLAUDE_CODE_DISABLE_TERMINAL_TITLE", None)
 if mode != "--uninstall":
     run = "~/.claude/status-light/status-light.sh"
     for event, state in [("SessionStart", "idle"), ("UserPromptSubmit", "busy"),
-                         ("PostToolUse", "busy"), ("Stop", "idle"),
+                         ("PreToolUse", "busy"), ("PostToolUse", "busy"),
+                         ("SubagentStart", "busy"), ("Stop", "idle"), ("StopFailure", "idle"),
                          ("Notification", "idle"), ("SessionEnd", "off")]:
         group = {"hooks": [{"type": "command", "command": f"{run} {state}", "timeout": 10}]}
         if event == "SessionStart":
