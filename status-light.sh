@@ -51,8 +51,9 @@ project=${project:-project}
 
 # Colour this tab ("r g b" background), or with "profile" put back the colours of
 # the tab's own Terminal profile. Nothing to remember, nothing to go stale.
+# Fails when no tab has this terminal.
 paint() {
-  osascript - "/dev/$tty" "$1" <<'EOF' >/dev/null 2>&1
+  [ "$(osascript - "/dev/$tty" "$1" <<'EOF' 2>/dev/null
 on run {ttyPath, bg}
   tell application "Terminal"
     repeat with w in windows
@@ -69,19 +70,29 @@ on run {ttyPath, bg}
             set normal text color of t to {65535, 65535, 65535}
             set bold text color of t to {65535, 65535, 65535}
           end if
-          return
+          return "ok"
         end if
       end repeat
     end repeat
   end tell
 end run
 EOF
+  )" = ok ]
+}
+
+# The same, sent down the terminal as escape codes, the way the title goes. A
+# background session has no tab of its own: the window you see only shows it,
+# and passes these on.
+escape() {
+  if [ "$1" = profile ]; then printf '\033]110\007\033]111\007'
+  else printf '\033]11;rgb:%04x/%04x/%04x\007\033]10;rgb:ffff/ffff/ffff\007' $1
+  fi > "/dev/$tty" 2>/dev/null
 }
 
 set_title() { printf '\033]0;%s\007' "$1" > "/dev/$tty" 2>/dev/null; }
 
 if [ "$state" = off ]; then
-  paint profile
+  paint profile || escape profile
   set_title "$project"
   rm -f "$f".*
   exit 0
@@ -128,9 +139,13 @@ fi
 
 show() {  # $1 background colour, $2 title
   set_title "$2"   # always: cheap, and something else may have changed it
-  [ "$(cat "$f.bg" 2>/dev/null)" = "$1" ] && return   # recolour only on a change
-  echo "$1" > "$f.bg"
-  paint "$1"
+  if [ ! -e "$f.remote" ]; then
+    [ "$(cat "$f.bg" 2>/dev/null)" = "$1" ] && return   # recolour only on a change
+    echo "$1" > "$f.bg"
+    paint "$1" && return
+    touch "$f.remote"   # no tab of its own: from now on, skip the search
+  fi
+  escape "$1"   # every time: cheap, and the window showing it can change
 }
 
 if [ "$state" = busy ]; then
