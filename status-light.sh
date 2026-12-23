@@ -82,10 +82,12 @@ EOF
 
 # The same, sent down the terminal as escape codes, the way the title goes. A
 # background session has no tab of its own: the window you see only shows it,
-# and passes these on.
+# and passes these on. Terminal shows a colour sent this way darker, so each
+# value is lifted first to land on the same shade.
 escape() {
   if [ "$1" = profile ]; then printf '\033]110\007\033]111\007'
-  else printf '\033]11;rgb:%04x/%04x/%04x\007\033]10;rgb:ffff/ffff/ffff\007' $1
+  else printf '\033]11;rgb:%04x/%04x/%04x\007\033]10;rgb:ffff/ffff/ffff\007' \
+    $(awk '{ for (i = 1; i <= 3; i++) print int(65535 * ($i / 65535) ^ 0.82) }' <<< "$1")
   fi > "/dev/$tty" 2>/dev/null
 }
 
